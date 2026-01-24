@@ -849,7 +849,7 @@ async def get_apple_subs_detail(self, client, normalized_subs_list):
 ```python
 async def get_apple_subs_detail_price_point(
         self,
-        client: httpx.AsyncClient,
+        client: httpx.AsyncClient, 
         normalized_subs_list: list
     ) -> List:
     for normalized_subs in normalized_subs_list:
@@ -858,8 +858,8 @@ async def get_apple_subs_detail_price_point(
         response = await self.apple_service.call_apple_api(client, "GET", url)
         datas = response.json()
         normalized_subs["price_point_id"] = None
-        for data in datas["data"]:
-            normalized_subs["price_point_id"]=data["relationships"]["subscriptionPricePoint"]["data"]["id"]
+        product_price_point_info = datas["data"][0]
+        normalized_subs["price_point_id"]=product_price_point_info["relationships"]["subscriptionPricePoint"]["data"]["id"] 
     return normalized_subs_list
 ```
 
@@ -891,8 +891,7 @@ async def get_apple_subs_detail_price(
 ### 수정
 
 - 가격 수정의 경우 가격 생성과 동일하게 진행
-- 구독 상품의 경우 심사 승인 이후 가격 수정 불가
-- 상품명 수정 함수만 사용
+- 구독 상품의 경우 심사 승인 이후 즉시 가격 수정 불가
 
 **구독 상품 상품명 수정**
 
@@ -920,67 +919,78 @@ async def update_apple_subs(
 
 ---
 
-### 삭제
+**구독 상품 가격 수정**
+- 가격 수정도 가격 생성과 마찬가지로 1. 사용 가능 ID 조회, 2. 가격 수정으로 진행
+- 미래 변경 시점을 받아서 (최소 하루 이상) 미래 시점에 가격 수정
 
-- 삭제의 경우 구독 response = await self.apple_service.call_apple_api(client, "GET", url)
-  datas = response.json()
-  normalized_subs["price_point_id"] = None
-  for data in datas["data"]:
-  normalized_subs["price_point_id"]=data["relationships"]["subscriptionPricePoint"]["data"]["id"]
-  return normalized_subs_list
+```python
+async def update_apple_subs_price(
+        self,
+        client: httpx.AsyncClient, 
+        subscription_id: int, 
+        price: int,
+        raised: bool
+    ) -> None:
+    """
+    Apple Subscriptions 사용 가능 가격 설정
+    1. 구독 상품 가격 ID 조회
+    2. 구독 상품 가격 설정 
+    """
 
-````
+    # 1. 구독 상품 가격 ID 조회
+    price_point_id = await self.get_apple_subs_price_point_id(client, subscription_id, price)
+    if not price_point_id:
+        raise ValueError("선택하신 가격은 애플에서 지원하지 않습니다.")
+
+    # 2. 구독 상품 가격 설정
+    await self.update_apple_og_subs_price(client, subscription_id, price_point_id, raised)
+
+    return 
+```
 
 <br>
 
-**2-2-2. 구독 상품 가격 조회**
-```python
-async def get_apple_subs_detail_price(
-        self,
-        client: httpx.AsyncClient,
-        price_info_added: list
-    ) -> List:
-    for item in price_info_added:
-        iap_id = item["iap_id"]
-        url = f"{APPLE_STORE_BASE_URL}/v1/subscriptions/{iap_id}/pricePoints?filter[territory]=KOR&include=territory&limit=400"
-        response = await self.apple_service.call_apple_api(client, "GET", url)
-        datas = response.json()
-        for data in datas["data"]:
-            if data["id"] == item["price_point_id"]:
-                item["price"] = data["attributes"]["customerPrice"]
-                break
-
-    return price_info_added
-````
-
----
-
-### 수정
-
-- 가격 수정의 경우 가격 생성과 동일하게 진행
-- 구독 상품의 경우 심사 승인 이후 가격 수정 불가
-- 상품명 수정 함수만 사용
-
-**구독 상품 상품명 수정**
+**2. 가격 수정**
+- 구독 상품 가격 ID 조회는 생성과 동일한 함수 호출 
+- 구독 상품 가격 수정의 경우 모든 국가 진행할 필요 없음
 
 ```python
-async def update_apple_subs(
+async def update_apple_og_subs_price(
         self,
-        client: httpx.AsyncClient,
-        iap_id: int,
-        product_name: str,
+        client: httpx.AsyncClient, 
+        subscription_id: int, 
+        price_point_id: str,
+        raised: bool,
+        start_date: date,
     ) -> None:
-    url = f"{APPLE_STORE_BASE_URL}/v1/subscriptions/{iap_id}"
+    """
+    Apple Subscriptions 상품 가격 설정
+    """
+    url = f"{APPLE_STORE_BASE_URL}/v1/subscriptionPrices"
     payload = {
         "data": {
-            "type": "subscriptions",
-            "id": iap_id,
+            "type": "subscriptionPrices",
+            "relationships": {
+                "subscription": {
+                    "data": {
+                        "type": "subscriptions", 
+                        "id": subscription_id,            
+                    }
+                },
+                "subscriptionPricePoint": {
+                    "data": {
+                        "type": "subscriptionPricePoints",
+                        "id": price_point_id            
+                    }
+                },
+            },
             "attributes": {
-                "name": product_name,
+                "preserveCurrentPrice": raised,
+                "startDate": start_date.isoformat()
             }
-        }
+        },
     }
-    response = await self.apple_service.call_apple_api(client, "PATCH", url, json=payload)
+    response = await self.apple_service.call_apple_api(client, "POST", url, json=payload)
     response.raise_for_status()
     return
 ```
