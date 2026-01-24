@@ -4,6 +4,7 @@ import httpx
 from typing import Optional, Dict, Any, List
 import time
 import asyncio
+from datetime import date
 
 MEDIA_ROOT = settings.MEDIA_ROOT
 APPLE_STORE_BASE_URL="https://api.appstoreconnect.apple.com"
@@ -686,8 +687,8 @@ class APPLESUBSService:
             response = await self.apple_service.call_apple_api(client, "GET", url)
             datas = response.json()
             normalized_subs["price_point_id"] = None
-            for data in datas["data"]:
-                normalized_subs["price_point_id"]=data["relationships"]["subscriptionPricePoint"]["data"]["id"] 
+            product_price_point_info = datas["data"][0]
+            normalized_subs["price_point_id"]=product_price_point_info["relationships"]["subscriptionPricePoint"]["data"]["id"] 
         return normalized_subs_list
 
     async def get_apple_subs_detail_price(
@@ -728,6 +729,69 @@ class APPLESUBSService:
         response = await self.apple_service.call_apple_api(client, "PATCH", url, json=payload)
         response.raise_for_status()
         return 
+    
+    async def update_apple_subs_price(
+            self,
+            client: httpx.AsyncClient, 
+            subscription_id: int, 
+            price: int,
+            raised: bool
+        ) -> None:
+        """
+        Apple Subscriptions 사용 가능 가격 설정
+        1. 구독 상품 가격 ID 조회
+        2. 구독 상품 가격 설정 
+        """
+
+        # 1. 구독 상품 가격 ID 조회
+        price_point_id = await self.get_apple_subs_price_point_id(client, subscription_id, price)
+        if not price_point_id:
+            raise ValueError("선택하신 가격은 애플에서 지원하지 않습니다.")
+
+        # 2. 구독 상품 가격 설정
+        await self.update_apple_og_subs_price(client, subscription_id, price_point_id, raised)
+
+        return 
+
+    async def update_apple_og_subs_price(
+            self,
+            client: httpx.AsyncClient, 
+            subscription_id: int, 
+            price_point_id: str,
+            raised: bool,
+            start_date: date,
+        ) -> None:
+        """
+        Apple Subscriptions 상품 가격 설정
+        """
+        url = f"{APPLE_STORE_BASE_URL}/v1/subscriptionPrices"
+        payload = {
+            "data": {
+                "type": "subscriptionPrices",
+                "relationships": {
+                    "subscription": {
+                        "data": {
+                            "type": "subscriptions", 
+                            "id": subscription_id,            
+                        }
+                    },
+                    "subscriptionPricePoint": {
+                        "data": {
+                            "type": "subscriptionPricePoints",
+                            "id": price_point_id            
+                        }
+                    },
+                },
+                "attributes": {
+                    "preserveCurrentPrice": raised,
+                    "startDate": start_date.isoformat()
+                }
+            },
+        }
+        response = await self.apple_service.call_apple_api(client, "POST", url, json=payload)
+        response.raise_for_status()
+        return
+
 
     # =========================================================================
     # ================================  삭제  ==================================

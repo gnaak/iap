@@ -1,7 +1,7 @@
 import time
 import jwt
 import httpx
-
+from datetime import date
 from fastapi import Request
 from sqlalchemy.orm import Session
 
@@ -144,15 +144,11 @@ class APPLEService:
     async def get_apple_product(self, client: httpx.AsyncClient, db: Session):
         # 개별 상품 조회 
         # [{ "id" : id }, { "id" : id }]
-        print("개별 상품 조회 중...")
         apple_inapp_with_price = await self.iap_service.get_apple_inapp(client)
-        print("개별 상품 조회 성공!")
 
         # 구독 상품 조회
         # [[{ "id" : id }, { "id" : id }], [{ "id" : id }]]
-        print("구독 상품 조회 중...")
         apple_subs_with_price = await self.subscription_service.get_apple_subs(client)
-        print("구독 상품 조회 성공!")
 
         total = []
         for apple_inapp in apple_inapp_with_price:
@@ -164,7 +160,7 @@ class APPLEService:
         
         # await self.inapp_apple_repository.update_apple_product_with_schedular(db, total)
 
-    async def update_apple_product(self, client, request, db):
+    async def update_apple_product(self, client: httpx.AsyncClient, request: Request, start_date: date, db: Session):
         """
         Apple 상품 정보 업데이트 (이름, 설명, 가격 등)
         """
@@ -206,7 +202,12 @@ class APPLEService:
                 if need_name_desc_update:
                     await self.subscription_service.update_apple_subs(client, iap_id, product_name)
                 if need_price_update:
-                    await self.subscription_service.create_apple_subs_price(client, iap_id, price)
+                    # product = await inapp_apple_repository.find_product_by_iap_id(db, iap_id)
+                    raised = True
+                    # 구독 상품의 가격 변경 시, 기존 구독자 가격 유지 여부 -> 인상: False, 유지: True 
+                    # if product.price >= price:
+                    #     raised = False
+                    await self.subscription_service.update_apple_subs_price(client, iap_id, price, raised, start_date)
 
             # await self.inapp_apple_repository.update_apple_product(db, id, product_name, price, credit)    
 
@@ -214,7 +215,7 @@ class APPLEService:
             print(f"Apple 상품 업데이트 실패 - iap_id: {iap_id}, error: {str(e)}")
             raise
 
-    # async def delete_apple_product(self, client, request, db):
+    # async def delete_apple_product(self, client: httpx.AsyncClient, request: Request, db: Session):
     #     try:
     #         body = await request.json()
     #     except Exception:
